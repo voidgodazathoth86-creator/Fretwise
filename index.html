@@ -1130,7 +1130,7 @@ const ICONS={
 const PACK_IDS=['caged','sev','pow','tri','jazz','sus','sl','ext','alt','obs'];
 const own=id=>!!(S.owned&&S.owned[id]);
 const hasChords=()=>own('lib')||PACK_IDS.some(own);
-const toolsOn=()=>!FREE||own('metro')||own('rec')||hasChords();
+const toolsOn=()=>!FREE||own('metro')||own('rec')||own('kit')||hasChords();
 function tabList(){
   if(!FREE)return [['today','Today'],['learn','Learn'],['practice','Practice'],['goals','Goals'],['tools','Toolbox'],['store','Store']];
   return [['learn','Learn'],['practice','Practice']].concat(toolsOn()?[['tools','Toolbox']]:[]).concat([['store','Store']]);
@@ -1350,12 +1350,33 @@ function viewChords(){
   if(unowned)h+=`<section class="card row between"><div><b>More chords in the Store</b><div class="muted">${unowned} more ${unowned===1?'item':'items'}: other forms, neck locations and rarer chords.</div></div><button class="btn small" data-act="goStore" data-v="Chord library">See the Store</button></section>`;
   return h;
 }
+const KIT_TITLES=["Meet your guitar","Posture and holding your guitar","Strings and tuning","Read a chord diagram: Em and Am","Open chords C, G and D","Strumming and rhythm","E and A major","Dm, F and chords in a key","The minor pentatonic scale","Barre chords","Hammer-ons, pull-offs and slides","The CAGED system","Modes: Dorian","Seventh chords and ii\u2013V\u2013I","Fingerstyle and Travis picking"];
+function viewComp(){
+  const ty=ui.ctype||(S.profile&&S.profile.type)||'acoustic',nm=TYPES[ty].name;
+  const b=(path,label)=>`<button class="btn small ghost" data-act="dl" data-v="${path}">${label}</button>`;
+  return `<section class="card"><h2>Lesson Companion Kit</h2><p class="muted">A printable handout, a vocabulary list and a review deck for every lesson. Pick your guitar type, then download what you need. Handouts and vocabulary lists are PDFs. Decks open in PowerPoint, Keynote or Google Slides.</p>
+  <div class="row">${chips(['acoustic','electric','classical'].map(t=>t),ty,'ctype')}</div>
+  <div class="row">${b(ty+'/Master-Vocabulary.pdf','Master vocabulary (all lessons)')}${b(ty+'/Fretwise-Companions-'+ty+'.zip','Everything for '+nm.toLowerCase()+' (zip)')}</div></section>
+  <section class="card">${KIT_TITLES.map((t,i)=>{const d=ty+'/Lesson-'+String(i+1).padStart(2,'0')+'/';return `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line,#ddd)"><b>${i+1}. ${esc(t)}</b><span class="row" style="gap:6px">${b(d+'Handout.pdf','Handout')}${b(d+'Vocabulary.pdf','Vocab')}${b(d+'Review-Deck.pptx','Slides')}</span></div>`;}).join('')}
+  <p class="muted" id="dlMsg" role="status"></p></section>`;
+}
+async function dlKit(path){
+  const m=document.getElementById('dlMsg');if(m)m.textContent='Preparing your download...';
+  try{
+    if(!SB)throw new Error('offline');
+    const r=await SB.storage.from('companions').createSignedUrl(path,120,{download:path.split('/').pop()});
+    if(r.error||!r.data)throw new Error(r.error?r.error.message:'no link');
+    const a=document.createElement('a');a.href=r.data.signedUrl;a.rel='noopener';document.body.appendChild(a);a.click();a.remove();
+    if(m)m.textContent='Download started.';
+  }catch(e){if(m)m.textContent='That file is not available yet. Please try again later.';}
+}
 function viewTools(){
   const chips0=[];
   if(!FREE||own('metro'))chips0.push(['metro','Metronome']);
   if(!FREE)chips0.push(['tune','Tuning tones']);
   if(!FREE||own('rec'))chips0.push(['rec','Recorder']);
   if(!FREE||hasChords())chips0.push(['chords','Chord library']);
+  if(!FREE&&own('kit'))chips0.push(['comp','Companions']);
   if(!chips0.some(c=>c[0]===ui.tool))ui.tool=chips0.length?chips0[0][0]:'chords';
   let h=`<header class="stack"><div class="eyebrow">Practice helpers</div><h1>Toolbox</h1></header><div class="row">${chips0.map(s=>`<button class="chip" data-act="tool" data-v="${s[0]}" aria-pressed="${ui.tool===s[0]}">${s[1]}${(s[0]==='metro'&&!own('metro'))||(s[0]==='rec'&&!own('rec'))?' (Store)':''}</button>`).join('')}</div>`;
   if(ui.tool==='metro'){
@@ -1370,6 +1391,7 @@ function viewTools(){
     h+=`<section class="card"><h2>Tuning tones</h2><p class="muted">Tap a string, listen, and turn the tuning peg until your guitar matches the tone. Standard tuning, thickest string first.</p>
       <div class="row">${st.map(s=>`<button class="btn ghost" data-act="tone" data-v="${s[2]}" style="min-width:92px"><b style="font-size:1.3rem;font-family:var(--f-display)">${s[0]}</b><br><span class="muted" style="font-size:.78rem">${s[1]} · ${s[2]} Hz</span></button>`).join('')}</div></section>`;
   }else if(ui.tool==='rec')h+=viewRecorder();
+  else if(ui.tool==='comp')h+=viewComp();
   else h+=viewChords();
   return h;
 }
@@ -1380,10 +1402,11 @@ const SAVE_PCT=Math.round((1-BUNDLE_PRICE/SEP_TOTAL)*100);
 const STORE=[{id:'bundle',cat:'Chord library',name:'Complete chord collection',price:'$'+BUNDLE_PRICE.toFixed(2),desc:'The full chord library and all ten chord packs. Bought one by one they cost $'+SEP_TOTAL.toFixed(2)+', so you save '+SAVE_PCT+'%.'},
  {id:'lib',cat:'Chord library',name:'Full chord library',price:PACK_INFO.lib.price,desc:PACK_INFO.lib.desc},
  {id:'rec',cat:'Tools',name:'Recording studio',price:'$9.99',desc:'Record your practice and play it back to hear what to fix. Capture original songs and ideas, with a title and notes on every take. Recordings stay on your device and can be downloaded.'},
+ {id:'kit',cat:'Tools',name:'Lesson Companion Kit',price:'$12.99',desc:'For subscribers: a printable handout, vocabulary list and review slides for every lesson, in your guitar type (acoustic, electric or classical). 45 files per guitar type, plus a master vocabulary list. Appears in your Toolbox.'},
  {id:'metro',cat:'Tools',name:'Metronome',price:'$6.99',desc:'A precise practice metronome: 40 to 220 BPM, 2 to 6 beats per bar and tap tempo. Appears in your Toolbox.'}]
  .concat(PACK_IDS.map(id=>({id,cat:'Chord packs',name:packName(id),price:PACK_INFO[id].price,desc:PACK_INFO[id].desc})));
 function previewOf(id){
-  if(id==='metro'||id==='bundle'||id==='rec')return '';
+  if(id==='metro'||id==='bundle'||id==='rec'||id==='kit')return '';
   const l=CE.packChords(id,0);
   const figs=id==='lib'?l.slice(0,3).map(c=>diagram(c.v[0],c.label,c.v[0].sub)):l.find(c=>c.v.length).v.slice(0,3).map(v=>diagram(v,l.find(c=>c.v.includes(v)).label,v.sub));
   return `<details><summary>Preview</summary><div class="diagrams" style="margin-top:8px">${figs.join('')}</div></details>`;
@@ -1394,8 +1417,8 @@ function viewStore(){
   return `<header class="stack"><div class="eyebrow">Optional extras</div><h1>Store</h1></header>
   <div class="notice">Test mode: purchases are saved to your account, but no payment is taken yet.</div>
   <div class="row">${chips(['All'].concat(STORE_CATS),ui.store,'storeCat')}</div>
-  <div class="grid2">${items.map(x=>`<section class="card"><div class="row between"><span class="row" style="gap:6px"><span class="pill">${esc(x.cat)}</span>${x.id==='bundle'?'<span class="pill good">Best value</span>':''}</span><span class="mono">${S.owned[x.id]?'':esc(x.price)}</span></div><h3>${esc(x.name)}</h3><p class="muted">${esc(x.desc)}${PACK_INFO[x.id]?' '+packCount(x.id)+' chord shapes.':''}</p>${!S.owned.bundle&&!S.owned[x.id]&&x.id!=='bundle'&&x.id!=='metro'&&x.id!=='rec'?`<p class="muted" style="font-size:.88rem"><b>Better value:</b> the Complete chord collection has every chord item for $${BUNDLE_PRICE.toFixed(2)} (save ${SAVE_PCT}%).</p>`:''}${previewOf(x.id)}
-    ${S.owned[x.id]?'<span class="pill good">In your library</span>':ui.buy===x.id?`<div class="notice"><span>Test purchase of ${esc(x.name)}. No payment is taken.</span><span class="row"><button class="btn small" data-act="buyYes" data-v="${x.id}">Confirm</button><button class="btn small ghost" data-act="buyNo">Cancel</button></span></div>`:`<div><button class="btn small" data-act="buy" data-v="${x.id}">Buy</button></div>`}</section>`).join('')}</div>
+  <div class="grid2">${items.map(x=>`<section class="card"><div class="row between"><span class="row" style="gap:6px"><span class="pill">${esc(x.cat)}</span>${x.id==='bundle'?'<span class="pill good">Best value</span>':''}</span><span class="mono">${S.owned[x.id]?'':esc(x.price)}</span></div><h3>${esc(x.name)}</h3><p class="muted">${esc(x.desc)}${PACK_INFO[x.id]?' '+packCount(x.id)+' chord shapes.':''}</p>${!S.owned.bundle&&!S.owned[x.id]&&x.id!=='bundle'&&x.id!=='metro'&&x.id!=='rec'&&x.id!=='kit'?`<p class="muted" style="font-size:.88rem"><b>Better value:</b> the Complete chord collection has every chord item for $${BUNDLE_PRICE.toFixed(2)} (save ${SAVE_PCT}%).</p>`:''}${previewOf(x.id)}
+    ${S.owned[x.id]?'<span class="pill good">In your library</span>':ui.buy===x.id?`<div class="notice"><span>Test purchase of ${esc(x.name)}. No payment is taken.</span><span class="row"><button class="btn small" data-act="buyYes" data-v="${x.id}">Confirm</button><button class="btn small ghost" data-act="buyNo">Cancel</button></span></div>`:x.id==='kit'&&FREE?`<div class="row"><span class="muted">Available with a plan.</span><button class="btn small ghost" data-act="goPlan">See plans</button></div>`:`<div><button class="btn small" data-act="buy" data-v="${x.id}">Buy</button></div>`}</section>`).join('')}</div>
   <section class="card"><h2>Your library</h2>${mine.length?mine.map(x=>`<div class="row between"><b>${esc(x.name)}</b><span class="muted">${esc(x.cat)}</span></div>`).join('')+(toolsOn()?'<div><button class="btn small ghost" data-act="tab" data-v="tools">Open Toolbox</button></div>':''):'<p class="muted">Items you buy appear here.</p>'}</section>`;
 }
 function render(){
@@ -1605,6 +1628,8 @@ document.addEventListener('click',e=>{
     case 'saveGoal':{const d=ui.gDraft;S.goals.push({id:uid(),name:(d.name||'My goal').trim()||'My goal',period:d.period,start:dstr(pStart(d.period,new Date())),targets:d.targets.map(x=>({dur:x.dur,count:Math.max(1,x.count|0)}))});save();ui.showGoalForm=false;toast('Goal saved.');render();break;}
     case 'delGoal':S.goals=S.goals.filter(g=>g.id!==v);save();render();break;
     case 'tool':ui.tool=v;render();break;
+    case 'ctype':ui.ctype=v;render();break;
+    case 'dl':dlKit(v);break;
     case 'mbeats':Met.beats=+v;Met.cur=0;render();break;
     case 'mtoggle':metToggle();break;
     case 'mtap':{const n=Date.now();Met.taps=Met.taps.filter(x=>n-x<2500).concat(n).slice(-5);
