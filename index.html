@@ -879,7 +879,7 @@ function viewProfile(){
       <p class="muted" style="font-size:.88rem">Raising your level marks earlier lessons as skipped. Lowering it never removes progress.</p></div>
     <div class="stack"><span class="eyebrow">Picking hand</span><div class="row">${[['right','Right'],['left','Left']].map(a=>`<button class="chip" data-act="setHand" data-v="${a[0]}" aria-pressed="${p.hand===a[0]}">${a[1]}</button>`).join('')}</div></div></section>
   ${FREE?`<section class="card"><div class="row between"><h2>Your plan</h2><span class="pill">Free version</span></div><p class="muted">The full version is a subscription. It adds:</p><ul style="margin:0;padding-left:18px;display:grid;gap:4px"><li>A Today screen with your streak, fret points and week at a glance</li><li>A practice scheduler with reminders</li><li>A goal tracker with completion rates and breakdowns</li><li>Progression challenges after every three lessons</li><li>Every lesson (the free version has five foundation lessons)</li><li>A Toolbox with tuning tones and a starter chord library</li></ul><p class="muted">Try everything free for 7 days, then $59.99 a year or $9.99 a month. Cancel anytime before the trial ends and you will not be charged.</p><div><button class="btn" data-act="goPlan">Start your free trial</button></div></section>`:`<section class="card"><div class="row between"><h2>Your plan</h2><span class="pill good">Full version</span></div><p class="muted">Your subscription includes every lesson, the practice tools and the starter chord library. The metronome, the recording studio and the larger chord libraries are optional extras in the Store. ${planLine()}</p><div><button class="btn ghost small" data-act="goPlan">Manage plan</button></div></section>`}
-  <section class="card"><h2>Account</h2>${ACCT?`<p class="muted">Signed in as <b>${esc(ACCT.email)}</b>. Your plan and purchases follow you to any device. Your lesson progress and practice history are still stored on this device only.</p><div><button class="btn ghost small" data-act="signOut">Sign out</button></div>`:`<p class="muted">Sign in to start a trial and keep your purchases on every device. Your lesson progress and practice history stay on this device.</p><div><button class="btn small" data-act="goPlan">Sign in or create account</button></div>`}</section>
+  <section class="card"><h2>Account</h2>${ACCT?`<p class="muted">Signed in as <b>${esc(ACCT.email)}</b>. Your plan, purchases, lesson progress and practice history follow you to any device.</p><p class="muted" role="status">${esc(syncLine())}</p><div class="row"><button class="btn ghost small" data-act="syncNow">Sync now</button><button class="btn ghost small" data-act="signOut">Sign out</button></div>`:`<p class="muted">Sign in to start a trial and keep your purchases, lesson progress and practice history on every device.</p><div><button class="btn small" data-act="goPlan">Sign in or create account</button></div>`}</section>
   <section class="card"><h2>Data</h2><div class="row"><button class="btn ghost small" data-act="redoSetup">Redo setup</button>${FREE?'':'<button class="btn ghost small" data-act="loadDemo">Load sample practice history</button>'}
     ${ui.resetAsk?'<button class="btn danger small" data-act="resetAll">Yes, erase everything</button><button class="btn ghost small" data-act="resetNo">Cancel</button>':'<button class="btn danger small" data-act="resetAsk">Erase all my data</button>'}</div></section>`;
 }
@@ -902,7 +902,18 @@ let S;
 try{const raw=localStorage.getItem(KEY);S=raw?JSON.parse(raw):null;}catch(e){S=null}
 if(!S||S.v!==1)S=seed();
 S.owned=ownedFrom(ACCT&&ACCT.owned);
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const SEC=['plans','goals','profile','skipped'];
+const HASH={};
+const secStr=k=>JSON.stringify(S[k]===undefined?null:S[k]);
+SEC.forEach(k=>{HASH[k]=secStr(k);});
+const SYNC={ready:false,busy:false,again:false,t:null,applying:false,last:0,err:''};
+let UID=null;
+const saveLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const save=()=>{
+  try{if(!SYNC.applying){S.mt=S.mt||{};SEC.forEach(k=>{const h=secStr(k);if(HASH[k]!==h){HASH[k]=h;S.mt[k]=Date.now();}});}}catch(e){}
+  saveLocal();
+  try{syncDirty();}catch(e){}
+};
 const ui={tab:FREE?'learn':'today',lesson:null,chal:null,tool:'chords',cpack:null,croot:0,lq:{},cq:{},ct:{},cres:null,
   gDraft:null,pDraft:null,showGoalForm:false,showPlanForm:false,logMin:20,logDate:dstr(new Date()),chordLvl:0,store:'All',buy:null,ob:null,pz:null,gtab:null,vq:false,vshow:{},hl:null,resetAsk:false};
 
@@ -1016,7 +1027,7 @@ const recPut=t=>recTx('readwrite',s=>s.put(t));
 const recDel=id=>recTx('readwrite',s=>s.delete(id));
 function recLoad(){
   if(REC.loading||REC.takes)return;REC.loading=true;
-  recAll().then(a=>{REC.takes=(a||[]).sort((x,y)=>y.created-x.created);}).catch(()=>{REC.takes=[];REC.err='Saving is not available in this browser, so recordings cannot be kept.';}).then(()=>{REC.loading=false;render();});
+  recAll().then(a=>{REC.takes=(a||[]).filter(t=>!t.uid||!UID||t.uid===UID).sort((x,y)=>y.created-x.created);if(SYNC.ready)setTimeout(recSyncAll,0);}).catch(()=>{REC.takes=[];REC.err='Saving is not available in this browser, so recordings cannot be kept.';}).then(()=>{REC.loading=false;render();});
 }
 const recUrl=t=>REC.urls[t.id]||(REC.urls[t.id]=URL.createObjectURL(t.blob));
 const recClock=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+pad(s%60);};
@@ -1057,7 +1068,7 @@ function recFinish(){
   const title=(ui.recTitle||'').trim()||(kind==='song'?'Song idea '+n:'Practice, '+new Date().toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
   const take={id:uid(),title:title.slice(0,60),kind,notes:'',created:Date.now(),dur,mime:REC.mime,size:blob.size,blob};
   ui.recTitle='';
-  recPut(take).then(()=>{(REC.takes=REC.takes||[]).unshift(take);ui.recOpen=take.id;toast('Saved: '+take.title);render();}).catch(()=>{REC.err='Could not save this recording on this device. Download it now or it will be lost.';(REC.takes=REC.takes||[]).unshift(take);ui.recOpen=take.id;render();});
+  recPut(take).then(()=>{(REC.takes=REC.takes||[]).unshift(take);ui.recOpen=take.id;toast('Saved: '+take.title);render();recSyncUp(take);}).catch(()=>{REC.err='Could not save this recording on this device. Download it now or it will be lost.';(REC.takes=REC.takes||[]).unshift(take);ui.recOpen=take.id;render();});
 }
 async function recDownload(x){
   const ext=/mp4/.test(x.mime)?'mp4':'webm',name=((x.title||'recording').replace(/[^\w\- ]+/g,'').trim()||'recording')+'.'+ext;
@@ -1084,14 +1095,14 @@ function viewRecorder(){
   list.forEach(t=>{
     const open=ui.recOpen===t.id;
     h+=`<section class="card"><button class="lesson" data-act="ropen" data-v="${t.id}" aria-expanded="${open}" style="border:0;padding:0;background:none"><span class="n">${t.kind==='song'?'♪':'●'}</span><div><b>${esc(t.title)}</b><div class="muted">${t.kind==='song'?'Original song':'Practice'} · ${new Date(t.created).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})} · ${recClock(t.dur)}</div></div></button>`;
-    if(open)h+=`<audio controls preload="metadata" src="${recUrl(t)}" style="width:100%"></audio>
+    if(open)h+=(t.blob?`<audio controls preload="metadata" src="${recUrl(t)}" style="width:100%"></audio>`:`<div class="row" style="align-items:center"><button class="btn small" data-act="rfetch" data-v="${t.id}" ${ui.recBusy===t.id?'disabled':''}>${ui.recBusy===t.id?'Loading…':'Load from your account to play'}</button><span class="muted">Backed up to your account, not yet on this device.</span></div>`)+`
       <label class="f">Title<input type="text" maxlength="60" value="${esc(t.title)}" data-in="rtitle2" data-id="${t.id}"></label>
       <label class="f">${t.kind==='song'?'Lyrics, chords and ideas':'What to work on next'}<textarea rows="4" data-in="rnotes" data-id="${t.id}" placeholder="${t.kind==='song'?'Verse chords, lyric lines, how it should feel':'What went well, what to fix, tempo, bars to repeat'}">${esc(t.notes||'')}</textarea></label>
       <div class="row"><button class="btn small ghost" data-act="rmove" data-v="${t.id}">Move to ${t.kind==='song'?'practice':'songs'}</button><button class="btn small ghost" data-act="rdl" data-v="${t.id}">Download</button>
       ${ui.recDel===t.id?`<span class="muted">Delete for good?</span><button class="btn small danger" data-act="rdelYes" data-v="${t.id}">Delete</button><button class="btn small ghost" data-act="rdelNo">Keep</button>`:`<button class="btn small danger" data-act="rdel" data-v="${t.id}">Delete</button>`}</div>`;
     h+='</section>';
   });
-  h+=`<p class="muted" style="font-size:.88rem">${REC.takes?REC.takes.length+' recording'+(REC.takes.length===1?'':'s')+', '+(total/1048576).toFixed(1)+' MB. ':''}Recordings are stored in this browser on this device only. Clearing your browser data deletes them, so download anything you want to keep.</p>`;
+  h+=`<p class="muted" style="font-size:.88rem">${REC.takes?REC.takes.length+' recording'+(REC.takes.length===1?'':'s')+', '+(total/1048576).toFixed(1)+' MB. ':''}${ACCT?'Recordings are backed up to your account (up to 300 MB). You can play them on any device you sign in on.':'Sign in to back your recordings up to your account. Until then they are stored in this browser on this device only, and clearing your browser data deletes them.'} Download anything you want to keep a copy of.</p>`;
   return h;
 }
 
@@ -1165,6 +1176,7 @@ function viewToday(){
   return `
   <header class="stack"><div class="eyebrow">${now.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'})}</div>
     <h1>${now.getHours()<12?'Morning':now.getHours()<18?'Afternoon':'Evening'}${S.profile&&S.profile.name?', '+esc(S.profile.name):''}. Ready to play?</h1><div><button class="btn ghost small" data-act="tab" data-v="profile">Profile and guitar</button></div></header>
+  ${trialBanner()}
   ${S.demo?`<div class="notice"><span>Sample practice history is loaded so you can see the charts and goals working.</span><button class="btn small ghost" data-act="clearDemo">Clear sample data</button></div>`:''}
   ${due.map(p=>`<div class="notice due"><span>Practice reminder: ${fm(p.dur)} session planned for ${fmtTime(p.time)}.</span><button class="btn small ghost" style="background:var(--surface);color:var(--ink)" data-act="startPlan" data-v="${p.id}">Start now</button></div>`).join('')}
   <section class="card"><div class="row between"><h2>This week on the fretboard</h2><span class="pill">${fm(wk)||'0 min'} so far</span></div>${weekStrip()}
@@ -1439,6 +1451,13 @@ function render(){
 /* ---------- account ---------- */
 const SB=(window.supabase&&window.supabase.createClient)?window.supabase.createClient('https://uvxutpakarvejriodmyv.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV2eHV0cGFrYXJ2ZWpyaW9kbXl2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5NTU0NTMsImV4cCI6MjEwODUzMTQ1M30.Bx6qUmnNzE7U_w0HkZxv3a4zKlYHgoreXo3PrSA7umE'):null;
 function fmtDate(d){try{return new Date(d).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'});}catch(e){return '';}}
+function trialBanner(){
+  if(!ACCT||ACCT.admin||ACCT.status!=='trialing'||!ACCT.trial_end)return '';
+  const ms=new Date(ACCT.trial_end).getTime()-Date.now();
+  if(!(ms>0)||ms>3*864e5)return '';
+  const d=Math.ceil(ms/864e5);
+  return `<div class="notice"><span>Your free trial ends ${d<=1?'within a day':'in '+d+' days'}, on ${esc(fmtDate(ACCT.trial_end))}. Then your ${ACCT.interval==='year'?'$59.99 yearly':'$9.99 monthly'} plan starts.</span><button class="btn small ghost" data-act="goPlan">Manage plan</button></div>`;
+}
 function planLine(){
   if(!ACCT)return '';
   if(ACCT.admin)return 'Owner account: every lesson and every Store item is unlocked.';
@@ -1461,12 +1480,14 @@ async function acctDoRefresh(){
   if(!SB)return;
   let session=null;
   try{const r=await SB.auth.getSession();session=r.data&&r.data.session;}catch(e){return;}
-  if(!session){if(ACCT){setAcct(null);render();}return;}
+  if(!session){UID=null;SYNC.ready=false;SYNC.last=0;if(ACCT){setAcct(null);render();}return;}
+  UID=session.user.id;
   const r=await SB.rpc('my_account');
   if(r.error||!r.data){toast('Could not reach your account. Showing what is saved on this device.');return;}
   const d=r.data,pl=d.plan||{};
   setAcct({email:session.user.email,status:pl.status||'free',interval:pl.interval||null,trial_end:pl.trial_end||null,owned:d.owned||[],test:!!d.test_mode,admin:!!d.admin});
   render();
+  syncRun();
 }
 async function sendCode(){
   const em=(ui.email||'').trim();
@@ -1560,6 +1581,147 @@ function viewPlan(){
     ${ACCT.test?`<div class="notice">Test mode: no card is taken yet. This only turns on the full version for your account.</div><div><button class="btn" data-act="startTrial" ${busy}>Start free trial</button></div>`:`<div class="notice">Payments open soon.</div><div><button class="btn" disabled>Start free trial</button></div>`}</section>`;
 }
 
+/* ---------- cloud sync (progress, history, settings, recordings) ---------- */
+const canon=o=>Array.isArray(o)?'['+o.map(canon).join(',')+']':(o&&typeof o==='object'?'{'+Object.keys(o).sort().map(k=>JSON.stringify(k)+':'+canon(o[k])).join(',')+'}':JSON.stringify(o===undefined?null:o));
+const isEmpty=v=>v==null||(Array.isArray(v)&&!v.length)||(typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length);
+function syncPayload(){
+  return {v:1,reset:S.reset||0,mt:S.mt||{},gone:S.gone||{},sessions:S.sessions.filter(x=>!x.demo),lessons:S.lessons||{},skipped:S.skipped||{},chals:S.chals||{},puzzle:S.puzzle||{},plans:S.plans||[],goals:S.goals||[],profile:S.profile||null};
+}
+function adoptRemote(R){
+  S.demo=false;S.reset=R.reset||0;S.mt=Object.assign({},R.mt||{});S.gone=Object.assign({},R.gone||{});
+  S.sessions=(R.sessions||[]).slice();S.lessons=Object.assign({},R.lessons||{});S.skipped=Object.assign({},R.skipped||{});
+  S.chals=Object.assign({},R.chals||{});S.puzzle=Object.assign({},R.puzzle||{});S.plans=(R.plans||[]).slice();S.goals=(R.goals||[]).slice();S.profile=R.profile||null;
+}
+function mergeRemote(R){
+  if(!R||R.v!==1)return false;
+  const before=canon(syncPayload());
+  const rr=R.reset||0,lr=S.reset||0;
+  if(rr>lr||S.demo){adoptRemote(R);}
+  else if(rr<lr){/* this device reset more recently: keep local */}
+  else{
+    const now=Date.now(),cut=now-90*864e5,gone={};
+    [R.gone||{},S.gone||{}].forEach(g=>Object.keys(g).forEach(k=>{if(g[k]>cut)gone[k]=Math.max(gone[k]||0,g[k]);}));
+    S.gone=gone;
+    const seen={},out=[];
+    S.sessions.filter(x=>x.demo).forEach(x=>out.push(x));
+    S.sessions.concat(R.sessions||[]).forEach(x=>{if(x.demo||seen[x.id]||gone[x.id])return;seen[x.id]=1;out.push(x);});
+    S.sessions=out;
+    S.lessons=Object.assign({},R.lessons||{},S.lessons||{});
+    const ch=Object.assign({},S.chals||{});
+    Object.keys(R.chals||{}).forEach(k=>{const a=ch[k],b=R.chals[k];if(!a||(b&&b.done&&!a.done)||(b&&a&&b.done===a.done&&(b.score||0)>(a.score||0)))ch[k]=b;});
+    S.chals=ch;
+    const pz=Object.assign({},S.puzzle||{});Object.keys(R.puzzle||{}).forEach(k=>{pz[k]=Math.max(pz[k]||0,R.puzzle[k]||0);});S.puzzle=pz;
+    S.mt=S.mt||{};
+    SEC.forEach(k=>{
+      const rt=(R.mt||{})[k]||0,lt=S.mt[k]||0,rv=R[k]===undefined?null:R[k];
+      if(rt>lt||(rt===lt&&isEmpty(S[k])&&!isEmpty(rv))){S[k]=rv;S.mt[k]=rt;}
+    });
+  }
+  if(!S.skipped)S.skipped={};
+  SEC.forEach(k=>{HASH[k]=secStr(k);});
+  return before!==canon(syncPayload());
+}
+function syncDirty(){
+  if(!SB||!ACCT||!UID||SYNC.applying)return;
+  clearTimeout(SYNC.t);SYNC.t=setTimeout(()=>{syncRun();},3000);
+}
+async function syncRun(){
+  if(!SB||!ACCT||!UID)return;
+  if(SYNC.busy){SYNC.again=true;return;}
+  SYNC.busy=true;
+  try{
+    if(S.uid&&S.uid!==UID){
+      SYNC.applying=true;
+      S=seed();S.demo=false;S.sessions=[];S.plans=[];S.goals=[];S.profile=null;S.owned=ownedFrom(ACCT.owned);
+      SEC.forEach(k=>{HASH[k]=secStr(k);});
+      SYNC.applying=false;
+    }
+    const r=await SB.from('user_data').select('data').maybeSingle();
+    if(r.error)throw r.error;
+    let changed=false;
+    SYNC.applying=true;
+    try{if(r.data&&r.data.data)changed=mergeRemote(r.data.data);S.uid=UID;}finally{SYNC.applying=false;}
+    saveLocal();
+    if(changed)render();
+    if(!r.data||!r.data.data||canon(r.data.data)!==canon(syncPayload())){
+      const w=await SB.from('user_data').upsert({user_id:UID,data:syncPayload()},{onConflict:'user_id'});
+      if(w.error)throw w.error;
+    }
+    SYNC.ready=true;SYNC.last=Date.now();SYNC.err='';
+    await recSyncAll();
+  }catch(e){SYNC.err='offline';}
+  SYNC.applying=false;SYNC.busy=false;
+  if(SYNC.again){SYNC.again=false;syncDirty();}
+  if(ui.tab==='profile')render();
+}
+function syncLine(){
+  if(!ACCT)return '';
+  if(SYNC.err)return 'Sync is paused because the connection failed. It will retry on its own.';
+  if(!SYNC.last)return 'Syncing your progress…';
+  return 'Progress and practice history are saved to your account. Last synced '+new Date(SYNC.last).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})+'.';
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&ACCT&&UID&&Date.now()-SYNC.last>60000)syncRun();});
+
+/* recordings backup */
+const REC_CAP=300*1048576;
+const recExt=m=>/mp4/.test(m||'')?'mp4':(/ogg/.test(m||'')?'ogg':'webm');
+async function recSyncUp(t){
+  if(!SB||!ACCT||!UID||!own('rec')||t.remote||!t.blob&&!t.cloud)return;
+  try{
+    if(!t.cloud){
+      const path=UID+'/'+t.id+'.'+recExt(t.mime);
+      const u=await SB.storage.from('recordings').upload(path,t.blob,{contentType:(t.mime||'audio/webm').split(';')[0],upsert:true});
+      if(u.error){REC.err=/exceed|limit|policy|row-level/i.test(u.error.message||'')?'Cloud backup is full or not available for this take. Your recording is still saved on this device.':'';if(REC.err)render();return;}
+      t.cloud=path;
+    }
+    const row={user_id:UID,id:t.id,title:t.title||'',kind:t.kind||'practice',notes:t.notes||'',created:t.created,dur:t.dur||0,mime:t.mime||'audio/webm',size:t.size||0,path:t.cloud};
+    const w=await SB.from('recordings').upsert(row,{onConflict:'user_id,id'});
+    if(w.error)return;
+    t.uid=UID;t.ua=Date.now();t.synced=true;recPut(t).catch(()=>{});
+  }catch(e){}
+}
+async function recSyncDel(id,path){
+  try{
+    if(path){await SB.storage.from('recordings').remove([path]);}
+    const r=await SB.from('recordings').delete().eq('id',id).eq('user_id',UID);
+    if(r.error)throw r.error;
+    S.recGone=(S.recGone||[]).filter(x=>x.id!==id);saveLocal();
+  }catch(e){}
+}
+async function recSyncAll(){
+  if(!SB||!ACCT||!UID||!own('rec'))return;
+  if(!REC.takes){try{REC.takes=((await recAll())||[]).filter(t=>!t.uid||t.uid===UID).sort((x,y)=>y.created-x.created);}catch(e){return;}}
+  try{
+    for(const g of (S.recGone||[]).slice())await recSyncDel(g.id,g.path);
+    const r=await SB.from('recordings').select('id,title,kind,notes,created,dur,mime,size,path,updated_at');
+    if(r.error)return;
+    const gone=new Set((S.recGone||[]).map(x=>x.id)),remote=new Map(r.data.map(x=>[x.id,x]));
+    let ch=false;
+    for(const row of r.data){
+      if(gone.has(row.id))continue;
+      const loc=REC.takes.find(x=>x.id===row.id);
+      if(!loc){REC.takes.push({id:row.id,title:row.title,kind:row.kind,notes:row.notes,created:Number(row.created),dur:row.dur,mime:row.mime,size:Number(row.size),cloud:row.path,remote:true,uid:UID,ua:Date.parse(row.updated_at)||0,synced:true});ch=true;recPut(REC.takes[REC.takes.length-1]).catch(()=>{});}
+      else if(Date.parse(row.updated_at)>(loc.ua||0)+1500&&(loc.title!==row.title||loc.notes!==row.notes||loc.kind!==row.kind)){loc.title=row.title;loc.notes=row.notes;loc.kind=row.kind;loc.ua=Date.parse(row.updated_at);recPut(loc).catch(()=>{});ch=true;}
+    }
+    for(const t of REC.takes.slice()){
+      if(t.cloud&&t.synced&&!remote.has(t.id)){REC.takes=REC.takes.filter(x=>x.id!==t.id);recDel(t.id).catch(()=>{});ch=true;}
+      else if(!t.remote&&(!t.cloud||!t.synced))await recSyncUp(t);
+    }
+    REC.takes.sort((x,y)=>y.created-x.created);
+    if(ch&&ui.tab==='tools')render();
+  }catch(e){}
+}
+async function recFetch(t){
+  if(t.blob||!SB)return;
+  ui.recBusy=t.id;render();
+  try{
+    const d=await SB.storage.from('recordings').download(t.cloud);
+    if(d.error||!d.data)throw new Error('x');
+    t.blob=d.data;t.size=d.data.size;delete t.remote;recPut(t).catch(()=>{});
+  }catch(e){REC.err='Could not download that recording. Check your connection and try again.';}
+  ui.recBusy=null;render();
+}
+
 /* ---------- events ---------- */
 function newPlanDraft(){return {dur:20,times:3,per:'week',days:[0,2,4],time:'18:30',remind:true};}
 document.addEventListener('click',e=>{
@@ -1585,11 +1747,13 @@ document.addEventListener('click',e=>{
     case 'rstop':recStop();break;
     case 'rfilter':ui.recFilter=v;render();break;
     case 'ropen':ui.recOpen=ui.recOpen===v?null:v;ui.recDel=null;render();break;
-    case 'rmove':{const x=(REC.takes||[]).find(q=>q.id===v);if(x){x.kind=x.kind==='song'?'practice':'song';recPut(x).catch(()=>{});toast('Moved to '+(x.kind==='song'?'songs':'practice')+'.');render();}break;}
-    case 'rdl':{const x=(REC.takes||[]).find(q=>q.id===v);if(x)recDownload(x);break;}
+    case 'rmove':{const x=(REC.takes||[]).find(q=>q.id===v);if(x){x.kind=x.kind==='song'?'practice':'song';x.ua=Date.now();recPut(x).catch(()=>{});recSyncUp(x);toast('Moved to '+(x.kind==='song'?'songs':'practice')+'.');render();}break;}
+    case 'rdl':{const x=(REC.takes||[]).find(q=>q.id===v);if(x){if(x.blob)recDownload(x);else recFetch(x).then(()=>{if(x.blob)recDownload(x);});}break;}
+    case 'rfetch':{const x=(REC.takes||[]).find(q=>q.id===v);if(x)recFetch(x);break;}
+    case 'syncNow':syncRun();toast('Syncing…');break;
     case 'rdel':ui.recDel=v;render();break;
     case 'rdelNo':ui.recDel=null;render();break;
-    case 'rdelYes':{recDel(v).catch(()=>{});REC.takes=(REC.takes||[]).filter(q=>q.id!==v);if(REC.urls[v]){URL.revokeObjectURL(REC.urls[v]);delete REC.urls[v];}ui.recDel=null;if(ui.recOpen===v)ui.recOpen=null;toast('Recording deleted.');render();break;}
+    case 'rdelYes':{const dx=(REC.takes||[]).find(q=>q.id===v);recDel(v).catch(()=>{});if(dx&&dx.cloud){S.recGone=(S.recGone||[]).concat([{id:v,path:dx.cloud}]);saveLocal();recSyncDel(v,dx.cloud);}REC.takes=(REC.takes||[]).filter(q=>q.id!==v);if(REC.urls[v]){URL.revokeObjectURL(REC.urls[v]);delete REC.urls[v];}ui.recDel=null;if(ui.recOpen===v)ui.recOpen=null;toast('Recording deleted.');render();break;}
     case 'croot':ui.croot=+v;render();break;
     case 'openLesson':if(!lessonOpen(v)){toast('This lesson is part of the full version, which is a subscription.');break;}ui.tab='learn';ui.lesson=v;ui.chal=null;render();window.scrollTo(0,0);break;
     case 'openChal':ui.chal=v;ui.cres=null;render();window.scrollTo(0,0);break;
@@ -1614,7 +1778,7 @@ document.addEventListener('click',e=>{
     case 'treset':timerReset();break;
     case 'tfinish':timerDone(false);break;
     case 'logManual':{const m=Math.round(+ui.logMin);if(m>=1&&m<=600){logSession(m,ui.logDate||dstr(new Date()),'manual');}else toast('Enter between 1 and 600 minutes.');break;}
-    case 'delSession':S.sessions=S.sessions.filter(s=>s.id!==v);save();render();break;
+    case 'delSession':S.sessions=S.sessions.filter(s=>s.id!==v);S.gone=S.gone||{};S.gone[v]=Date.now();save();render();break;
     case 'newPlan':ui.showPlanForm=!ui.showPlanForm;ui.pDraft=newPlanDraft();render();break;
     case 'pdur':ui.pDraft.dur=+v;render();break;
     case 'pper':ui.pDraft.per=v;render();break;
@@ -1656,7 +1820,7 @@ document.addEventListener('click',e=>{
     case 'loadDemo':{const d=seed();S.sessions=S.sessions.filter(x=>!x.demo).concat(d.sessions);S.demo=true;if(!S.goals.length)S.goals=d.goals;if(!S.plans.length)S.plans=d.plans;save();ui.tab='today';render();break;}
     case 'resetAsk':ui.resetAsk=true;render();break;
     case 'resetNo':ui.resetAsk=false;render();break;
-    case 'resetAll':{const keep=S.profile;S=seed();S.demo=false;S.sessions=[];S.plans=[];S.goals=[];S.profile=null;ui.resetAsk=false;ui.ob=null;ui.lq={};ui.cq={};ui.ct={};ui.pz=null;save();render();break;}
+    case 'resetAll':{const keep=S.profile;S=seed();S.demo=false;S.sessions=[];S.plans=[];S.goals=[];S.profile=null;S.reset=Date.now();S.mt={};S.gone={};S.uid=UID||undefined;SEC.forEach(k=>{HASH[k]=secStr(k);});ui.resetAsk=false;ui.ob=null;ui.lq={};ui.cq={};ui.ct={};ui.pz=null;save();render();break;}
     case 'gtab':ui.gtab=v;render();break;
     case 'hl':ui.hl=ui.hl===v?null:v;render();break;
     case 'vq':ui.vq=!ui.vq;ui.vshow={};render();break;
@@ -1691,7 +1855,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const t=e.target,k=t.dataset.in;if(!k)return;
-  if(k==='rtitle2'||k==='rnotes'){const x=(REC.takes||[]).find(q=>q.id===t.dataset.id);if(x){if(!x.title.trim())x.title='Untitled take';recPut(x).catch(()=>{});}}
+  if(k==='rtitle2'||k==='rnotes'){const x=(REC.takes||[]).find(q=>q.id===t.dataset.id);if(x){if(!x.title.trim())x.title='Untitled take';x.ua=Date.now();recPut(x).catch(()=>{});recSyncUp(x);}}
   else if(k==='gdur'){ui.gDraft.targets[+t.dataset.i].dur=+t.value;}
   else if(k==='obplan'){ui.ob.plan=t.checked;}
   else if(k==='drill'){ui.ct[t.dataset.id]=t.checked;if(ui.cres)ui.cres=null;render();}
