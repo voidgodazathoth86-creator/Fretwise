@@ -28,6 +28,8 @@ h3{font-size:1.05rem;font-weight:700}
 p{margin:0}
 button,input,select{font:inherit;color:inherit}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.sitefoot{grid-column:1/-1;display:flex;gap:6px 16px;flex-wrap:wrap;font-size:.85rem;color:var(--muted);padding-top:8px}
+.sitefoot a{color:var(--muted)}
 .app{max-width:1080px;margin:0 auto;display:grid;gap:20px;padding-block:20px 96px}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;background:var(--surface);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
 .tabs button{flex:1;min-width:0;background:none;border:0;padding:8px 2px;border-radius:10px;color:var(--muted);font-weight:600;font-size:.74rem;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
@@ -190,6 +192,7 @@ details>summary{cursor:pointer;font-weight:600}
     <div class="brand">Fret<i>wise</i></div>
   </nav>
   <main id="view" tabindex="-1"></main>
+  <footer class="sitefoot" id="sitefoot"></footer>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -198,6 +201,9 @@ details>summary{cursor:pointer;font-weight:600}
 (function(){
 'use strict';
 const EDITION='full';
+/* Flip to true when the arts-domain support email exists and the legal pages are final. */
+const LEGAL_LIVE=false;
+const PRICING_URL='/pricing';
 const AK='fretwise.acct';
 const planActive=a=>!!a&&(a.status==='trialing'||a.status==='subscribed');
 const ownedFrom=list=>{const o={};(list||[]).forEach(k=>o[k]=true);if(o.lib&&['caged','sev','pow','tri','jazz','sus','sl','ext','alt','obs'].every(k=>o[k]))o.bundle=true;return o;};
@@ -1445,6 +1451,8 @@ function render(){
   v.innerHTML=ob?viewOnboard():ui.tab==='today'?viewToday():ui.tab==='learn'?viewLearn():ui.tab==='practice'?viewPractice():ui.tab==='goals'?viewGoals():ui.tab==='profile'?viewProfile():ui.tab==='store'?viewStore():ui.tab==='plan'?viewPlan():viewTools();
   if(T.run)timerPaint();
   if(REC.run)recPaint();
+  const sf=document.getElementById('sitefoot');
+  if(sf)sf.innerHTML=LEGAL_LIVE?'<a href="'+PRICING_URL+'">Pricing</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a>':'';
 }
 
 
@@ -1577,7 +1585,7 @@ function viewPlan(){
       <button class="pick" data-act="pickInt" data-v="year" aria-pressed="${iv==='year'}"><span class="pill good">Best value</span><b>Yearly</b><span class="mono">$59.99 a year</span><span class="muted">About $5 a month, billed once a year.</span></button>
       <button class="pick" data-act="pickInt" data-v="month" aria-pressed="${iv==='month'}"><b>Monthly</b><span class="mono">$9.99 a month</span><span class="muted">Billed every month.</span></button>
     </div>
-    <section class="card"><p><b>7 days free, then ${price} ${per}, starting ${esc(billOn)}.</b> Cancel anytime before then and you will not be charged.</p>
+    <section class="card"><p><b>7 days free, then ${price} ${per}, starting ${esc(billOn)}.</b> Cancel anytime before then and you will not be charged. Your plan renews automatically until you cancel.</p>${LEGAL_LIVE?'<p class="muted">By starting a trial you agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>. See the <a href="/refunds">Refund Policy</a>.</p>':''}
     ${ACCT.test?`<div class="notice">Test mode: no card is taken yet. This only turns on the full version for your account.</div><div><button class="btn" data-act="startTrial" ${busy}>Start free trial</button></div>`:`<div class="notice">Payments open soon.</div><div><button class="btn" disabled>Start free trial</button></div>`}</section>`;
 }
 
